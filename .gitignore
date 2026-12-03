@@ -1,0 +1,28 @@
+# 生成物 / 数据库
+warehouse.db
+warehouse.db-journal
+*.db
+*.sqlite
+*.sqlite3
+target/
+outputs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
+
+# 密钥
+.env
+.env.*
