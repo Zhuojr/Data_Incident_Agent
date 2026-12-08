@@ -1,4 +1,6 @@
 # 生成物 / 数据库
+ops.db
+ops.db-journal
 warehouse.db
 warehouse.db-journal
 *.db

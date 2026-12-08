@@ -33,3 +33,9 @@ LLM_MODEL = os.getenv("CHATBI_MODEL", "deepseek-chat")
 LLM_TEMPERATURE = 0.0            # 分诊要确定性，同一故障别给出两种结论
 LLM_TIMEOUT = 120
 MAX_AGENT_STEPS = 8
+
+# ---------------- M3: 执行层 ----------------
+OPS_DB_PATH = os.path.join(BASE_DIR, "ops.db")
+FINGERPRINT_WINDOW_MINUTES = 60      # 同指纹在窗口内算同一故障
+APPROVAL_TTL_MINUTES = 30            # 审批有效期
+MAX_RERUN_MODELS = 12
