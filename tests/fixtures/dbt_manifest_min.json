@@ -1,0 +1,99 @@
+{
+  "metadata": {
+    "dbt_schema_version": "https://schemas.getdbt.com/dbt/manifest/v12.json",
+    "dbt_version": "1.9.1",
+    "generated_at": "2026-12-09T07:00:00Z",
+    "invocation_id": "fixture-0001"
+  },
+  "nodes": {
+    "model.bi_demo.stg_orders": {
+      "unique_id": "model.bi_demo.stg_orders",
+      "name": "stg_orders",
+      "resource_type": "model",
+      "package_name": "bi_demo",
+      "original_file_path": "models/staging/stg_orders.sql",
+      "depends_on": {"nodes": ["source.bi_demo.raw.raw_orders"], "macros": []},
+      "columns": {
+        "order_id": {"name": "order_id", "data_type": "text"},
+        "customer_id": {"name": "customer_id", "data_type": "text"}
+      },
+      "config": {"materialized": "view"}
+    },
+    "model.bi_demo.stg_products": {
+      "unique_id": "model.bi_demo.stg_products",
+      "name": "stg_products",
+      "resource_type": "model",
+      "package_name": "bi_demo",
+      "original_file_path": "models/staging/stg_products.sql",
+      "depends_on": {"nodes": ["source.bi_demo.raw.raw_products"], "macros": []},
+      "columns": {
+        "product_id": {"name": "product_id", "data_type": "text"},
+        "cost_price": {"name": "cost_price", "data_type": "numeric"}
+      },
+      "config": {"materialized": "view"}
+    },
+    "model.bi_demo.int_order_lines": {
+      "unique_id": "model.bi_demo.int_order_lines",
+      "name": "int_order_lines",
+      "resource_type": "model",
+      "package_name": "bi_demo",
+      "original_file_path": "models/intermediate/int_order_lines.sql",
+      "depends_on": {
+        "nodes": ["model.bi_demo.stg_orders", "model.bi_demo.stg_products"],
+        "macros": []
+      },
+      "columns": {
+        "order_id": {"name": "order_id", "data_type": "text"},
+        "line_revenue": {"name": "line_revenue", "data_type": "numeric"}
+      },
+      "config": {"materialized": "table"}
+    },
+    "model.bi_demo.mart_revenue": {
+      "unique_id": "model.bi_demo.mart_revenue",
+      "name": "mart_revenue",
+      "resource_type": "model",
+      "package_name": "bi_demo",
+      "original_file_path": "models/mart/mart_revenue.sql",
+      "depends_on": {"nodes": ["model.bi_demo.int_order_lines"], "macros": []},
+      "columns": {"revenue": {"name": "revenue", "data_type": "numeric"}},
+      "config": {"materialized": "table"}
+    },
+    "test.bi_demo.not_null_stg_orders_order_id": {
+      "unique_id": "test.bi_demo.not_null_stg_orders_order_id",
+      "name": "not_null_stg_orders_order_id",
+      "resource_type": "test",
+      "package_name": "bi_demo",
+      "original_file_path": "models/staging/stg_orders.sql",
+      "depends_on": {"nodes": ["model.bi_demo.stg_orders"], "macros": []},
+      "columns": {},
+      "config": {}
+    }
+  },
+  "sources": {
+    "source.bi_demo.raw.raw_orders": {
+      "unique_id": "source.bi_demo.raw.raw_orders",
+      "source_name": "raw",
+      "name": "raw_orders",
+      "identifier": "raw_orders",
+      "resource_type": "source"
+    },
+    "source.bi_demo.raw.raw_products": {
+      "unique_id": "source.bi_demo.raw.raw_products",
+      "source_name": "raw",
+      "name": "raw_products",
+      "identifier": "raw_products",
+      "resource_type": "source"
+    }
+  },
+  "parent_map": {
+    "model.bi_demo.stg_orders": ["source.bi_demo.raw.raw_orders"],
+    "model.bi_demo.stg_products": ["source.bi_demo.raw.raw_products"],
+    "model.bi_demo.int_order_lines": [
+      "model.bi_demo.stg_orders",
+      "model.bi_demo.stg_products"
+    ],
+    "model.bi_demo.mart_revenue": ["model.bi_demo.int_order_lines"],
+    "test.bi_demo.not_null_stg_orders_order_id": ["model.bi_demo.stg_orders"]
+  },
+  "child_map": {}
+}
