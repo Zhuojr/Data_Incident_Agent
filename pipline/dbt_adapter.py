@@ -1,7 +1,7 @@
 import json
-import sqlite3
+import os
 
-from pipline import runner
+from pipline import runner, warehouse
 
 MODEL_PREFIX = "model."
 SOURCE_PREFIX = "source."
@@ -10,9 +10,29 @@ def load_json(path):
     with open(path, encoding="utf-8") as handle:
         return json.load(handle)
 
-def to_graph(manifest):
+def to_graph(manifest, db_path=None, attaches=None):
     nodes = manifest.get("nodes") or {}
     sources = manifest.get("sources") or {}
+
+    internal_models = manifest.get("models")
+    if not nodes and isinstance(internal_models, dict):
+        models = {}
+        for name, meta in internal_models.items():
+            models[name] = {
+                "layer": meta.get("layer") or "model",
+                "refs": list(meta.get("refs") or []),
+                "raws": list(meta.get("raws") or []),
+                "columns": list(meta.get("columns") or []),
+                "row_count": meta.get("row_count") or 0,
+                "relation": meta.get("relation") or name,
+            }
+        order = manifest.get("order") or runner.topo_sort(
+            dict((name, {"refs": meta["refs"]}) for name, meta in models.items()))
+        return {
+            "generated_at": manifest.get("generated_at") or "",
+            "order": order,
+            "models": models,
+        }
 
     uid_to_name = {}
     models = {}
@@ -34,6 +54,8 @@ def to_graph(manifest):
             "raws": [],
             "columns": sorted((node.get("columns") or {}).keys()),
             "row_count": 0,
+            # dbt 的物理表名（"db"."schema"."tbl"），DSH 侧查数仓要用它
+            "relation": node.get("relation_name") or name,
         }
 
     for uid, name in uid_to_name.items():
@@ -52,23 +74,42 @@ def to_graph(manifest):
     order = runner.topo_sort(
         dict((name, {"refs": meta["refs"]}) for name, meta in models.items()))
 
-    return {
+    graph = {
         "generated_at": (manifest.get("metadata") or {}).get(
             "generated_at", ""),
         "order": order,
         "models": models,
     }
 
-def to_run_results(run_results, graph=None, db_path=None):
+    # 有物理库时，用真实列覆盖 manifest 的"声明列"
+    # —— 否则 dbt 模式下 column_missing 永远误报（声明列 << 物理列）
+    if db_path:
+        _enrich_columns(graph, db_path, attaches)
+    return graph
+
+def to_run_results(run_results, graph=None, db_path=None, attaches=None):
     """dbt run_results 转内部 run_results"""
     uid_to_name = {}
     if graph:
         uid_to_name = dict(
             ("model." + name, name) for name in graph["models"])
 
+    raw_results = run_results.get("results") or []
+
+    if isinstance(raw_results, dict):
+        data = dict(raw_results)
+        if db_path:
+            _fill_row_counts(data, db_path, graph, attaches)
+        return {
+            "generated_at": (run_results.get("generated_at")
+                             or (run_results.get("metadata") or {}).get(
+                                 "generated_at", "")),
+            "results": data,
+        }
+
     results = {}
 
-    for item in run_results.get("results") or []:
+    for item in raw_results:
         uid = item.get("unique_id") or ""
         if not uid.startswith(MODEL_PREFIX):
             continue
@@ -82,13 +123,13 @@ def to_run_results(run_results, graph=None, db_path=None):
         }
 
     if db_path:
-        _fill_row_counts(results, db_path)
+        _fill_row_counts(results, db_path, graph, attaches)
     return {"generated_at": (run_results.get("metadata") or {}).get(
         "generated_at", ""), "results": results}
 
-def build_baseline(graph, results, db_path):
+def build_baseline(graph, results, db_path, attaches=None):
 
-    _fill_row_counts(results["results"], db_path)
+    _fill_row_counts(results["results"], db_path, graph, attaches)
     for name, item in results["results"].items():
         item["columns"] = list(graph["models"].get(name, {}).get("columns") or [])
     return runner.write_baseline(results["results"])
@@ -138,21 +179,55 @@ def _source_table(uid, sources):
 
 def _status(status):
     status = (status or "").lower()
-    if status in ("success", "pass"):
+    if status in ("success", "pass", "ok"):
         return "ok"
-    if status in ("skipped",):
+    if status in ("skipped", "blocked"):
         return "blocked"
     return "failed"
 
 
-def _fill_row_counts(results, db_path):
-    conn = sqlite3.connect(db_path)
+def _relations(graph):
+    if not graph:
+        return {}
+    return dict((name, meta.get("relation") or name)
+                for name, meta in graph["models"].items())
+
+
+def _enrich_columns(graph, db_path, attaches=None):
+    """用物理库的真实列覆盖 graph 里的声明列。失败时保持原样（不阻断分诊）。"""
+    if not os.path.exists(db_path):
+        return
     try:
+        _kind, conn = warehouse.connect(db_path, read_only=True,
+                                        attaches=attaches)
+    except Exception:
+        return
+    try:
+        for name, meta in graph["models"].items():
+            try:
+                real = warehouse.columns(conn, meta.get("relation") or name)
+            except Exception:
+                continue
+            if real:
+                meta["columns"] = sorted(real)
+    finally:
+        conn.close()
+
+
+def _fill_row_counts(results, db_path, graph=None, attaches=None):
+    if not db_path or not os.path.exists(db_path):
+        return results
+    relations = _relations(graph)
+    _kind, conn = warehouse.connect(db_path, read_only=True,
+                                    attaches=attaches)
+    try:
+        error = warehouse.errors_of(conn)
         for name, item in results.items():
             try:
-                item["row_count"] = conn.execute(
-                    "SELECT COUNT(*) FROM %s" % name).fetchone()[0]
-            except sqlite3.Error:
+                item["row_count"] = warehouse.count_rows(
+                    conn, relations.get(name, name))
+            except error:
                 item["row_count"] = 0
     finally:
         conn.close()
+    return results

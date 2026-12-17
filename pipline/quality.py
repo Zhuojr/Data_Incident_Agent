@@ -1,5 +1,5 @@
-import sqlite3
 import config
+from pipline import warehouse
 
 #关键列：这些列出现空值基本一定是上游出问题
 NULL_CHECK_COLUMNS = {
@@ -17,12 +17,15 @@ SEVERITY = {
     "null_rate": "medium",
 }
 
-def check(db_path=None,manifest=None,baseline=None,statuses=None):
+def check(db_path=None,manifest=None,baseline=None,statuses=None,attaches=None):
     """
       返回 findings 列表，按拓扑顺序排列。
 
       statuses: {"模型": {"status": "ok"/"failed"/"blocked"}}
-      只检查真正跑成功的模型
+      只检查真正跑成功的模型（失败/阻塞的模型没有产出新数据，检查它们只会制造噪音）
+
+      db_path 可以是 SQLite 也可以是 DuckDB——由 warehouse 按文件魔数分派。
+      manifest 里的 relation 字段（dbt 的 relation_name）用于定位物理表。
       """
 
     db_path=db_path or config.DB_PATH
@@ -31,19 +34,27 @@ def check(db_path=None,manifest=None,baseline=None,statuses=None):
 
     findings = []
     models = manifest["models"]
-    conn = sqlite3.connect(db_path)
+
+    try:
+        _kind, conn = warehouse.connect(db_path, read_only=True,
+                                        attaches=attaches)
+    except RuntimeError:
+        raise
+    error = warehouse.errors_of(conn)
 
     try:
         for name in manifest.get("order",[]):
-            meta = models.get(name,[])
-            base=baseline.get(name)
+            meta = models.get(name, {})
+            base = baseline.get(name)
             if base is None:
                 continue
 
-            if statuses is None and statuses.get(name,{}).get("status")!="ok":
+            if statuses is not None and \
+                    statuses.get(name, {}).get("status") != "ok":
                 continue
 
-            rows = _count(conn, name)
+            relation = meta.get("relation") or name
+            rows = _count(conn, relation)
             base_rows = base.get("row_count", 0)
 
             if rows == 0 and base_rows > 0:
@@ -77,9 +88,14 @@ def check(db_path=None,manifest=None,baseline=None,statuses=None):
             for column in NULL_CHECK_COLUMNS.get(name, []):
                 if rows == 0 or column not in current_columns:
                     continue
-                nulls = conn.execute(
-                    "SELECT SUM(CASE WHEN %s IS NULL THEN 1 ELSE 0 END) "
-                    "FROM %s" % (column, name)).fetchone()[0] or 0
+                try:
+                    nulls = conn.execute(
+                        "SELECT SUM(CASE WHEN %s IS NULL THEN 1 ELSE 0 END) "
+                        "FROM %s" % (warehouse.quote(column),
+                                     warehouse.relation_sql(relation))
+                    ).fetchone()[0] or 0
+                except error:
+                    continue
                 rate = float(nulls) / rows
                 if rate > config.NULL_RATE_LIMIT:
                     findings.append(_finding(
@@ -92,10 +108,10 @@ def check(db_path=None,manifest=None,baseline=None,statuses=None):
        conn.close()
     return findings
 
-def _count(conn, table):
+def _count(conn, relation):
     try:
-        return conn.execute("SELECT COUNT(*) FROM %s" % table).fetchone()[0]
-    except sqlite3.Error:
+        return warehouse.count_rows(conn, relation)
+    except warehouse.errors_of(conn):
         return 0
 
 

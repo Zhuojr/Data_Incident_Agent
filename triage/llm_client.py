@@ -30,9 +30,9 @@ def chat(messages,tools=None,temperature=None,retries=2):
     }
     if tools:
         payload["tools"] = tools
-        payload["tools_choice"]="auto"
+        payload["tool_choice"]="auto"
 
-    url=config.LLM_BASE_URL.rsplit("/")+"/chat/completions"
+    url=config.LLM_BASE_URL.rstrip("/")+"/chat/completions"
     body=json.dumps(payload,ensure_ascii=False).encode("utf-8")
 
     last_err = None
@@ -47,13 +47,16 @@ def chat(messages,tools=None,temperature=None,retries=2):
                     request, timeout=config.LLM_TIMEOUT) as response:
                 data = json.loads(response.read().decode("utf-8"))
             return _parse(data)
+
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:500]
             last_err = LLMError("HTTP %s: %s" % (exc.code, detail))
             if exc.code in (400, 401, 403, 404):  # 配置类错误，重试没意义
                 raise last_err
+
         except (urllib.error.URLError, TimeoutError) as exc:
             last_err = LLMError("网络错误：%s" % exc)
+
         if attempt < retries:
             time.sleep(2 ** attempt)  # 指数退避
     raise last_err

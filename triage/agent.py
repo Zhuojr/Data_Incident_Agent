@@ -26,6 +26,15 @@ SYSTEM_PROMPT = """你是数据平台的 on-call 工程师，负责数据链路�
   - blast_radius 必须来自 get_blast_radius 的返回值，不要自己推理
   - 最近没有变更事件、也没有质量异常 → status 必须是 no_incident
   - 证据链只写工具实际返回过的内容
+  
+停止条件（优先级高于"继续验证"）：
+  - 只要你已经同时具备这三样，立刻输出最终 JSON，不要再调用任何工具：
+      ① 最早失败/异常的模型
+      ② 与它上游源表匹配的变更事件
+      ③ 影响面（下游列表）
+  - 同一个工具 + 同样的参数，最多调用一次。
+  - "逐个模型确认"最多做 2 个模型，不要遍历所有模型。
+  - 工具调用总次数达到 6 次时，必须开始收尾；不要等到第 8 步。
 
 最后一步只输出一个 JSON 对象（不要解释、不要 Markdown 代码块以外的文字）：
 {
@@ -216,9 +225,11 @@ def _extract_json(text):
     """从模型输出里抠出第一个 JSON 对象。允许 ```json 围栏。"""
     text = (text or "").strip()
     fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+
     if fence:
         text = fence.group(1).strip()
     start, end = text.find("{"), text.rfind("}")
+
     if start < 0 or end <= start:
         raise ValueError("没有找到 JSON 对象")
     snippet = text[start:end + 1]

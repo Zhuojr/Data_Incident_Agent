@@ -1,4 +1,4 @@
-from langchain.agents import create_agent
+
 import config
 from triage import tools
 from triage.agent import (SYSTEM_PROMPT, USER_TEMPLATE, _accumulate_usage,
@@ -59,7 +59,6 @@ def _build_agent(manifest, run_results, findings, db_path, llm=None):
 def _last_ai_text(messages):
     """
     取出最后一条 AI 消息的文本。
-    注意：LangChain 的消息是 Message，不是 AgentMessage。
     """
     for message in reversed(messages):
         if getattr(message, "type", None) != "ai":
@@ -87,7 +86,6 @@ def _content_to_text(content):
 def _collect_usage(messages):
     """
     把每条消息的 usage_metadata 累加起来。
-    注意字段名：LangChain 用 input/output_tokens，本项目的报告用 prompt/completion_tokens。
     """
     total = {}
     for message in messages:

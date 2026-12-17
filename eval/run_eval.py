@@ -29,9 +29,12 @@ def run_case(case,engine="rules",chat_fn=None,max_steps=None):
     findings = quality.check(manifest=manifest, baseline=baseline,
                              statuses=outcome["results"])
 
-    if engine=="llm":
+    if engine == "llm":
         from triage import agent
-        report = agent.diagnose(manifest, outcome, findings,chat_fn=chat_fn)
+        report = agent.diagnose(manifest, outcome, findings, chat_fn=chat_fn)
+    elif engine == "langchain":
+        from triage import agent_lc
+        report = agent_lc.diagnose(manifest, outcome, findings)
     else:
         report = heuristic.diagnose(manifest, outcome, findings)
     elapsed_ms = int((time.time() - started) * 1000)
@@ -174,7 +177,9 @@ def _run_engine(engine, verbose=True):
     return rows
 
 def _print_summary(engine, metrics):
-    label = "规则基线 M1" if engine == "rules" else "LLM 分诊 M2"
+    label = {"rules": "规则基线 M1",
+             "llm": "LLM 分诊 M2",
+             "langchain": "LangChain M2.5"}.get(engine, engine)
     print("")
     print("=" * 68)
     print("评测报告（%s）" % label)
@@ -186,7 +191,7 @@ def _print_summary(engine, metrics):
     print("  干净场景误报      %d/%d" % (
         metrics["false_positives"], metrics["clean_total"]))
     print("  平均分诊耗时      %.0f ms" % metrics["avg_ms"])
-    if engine == "llm":
+    if engine in ("llm", "langchain"):
         print("  token 消耗        %d" % metrics["tokens"])
     if metrics["failed"]:
         print("\n  未通过：")
@@ -241,7 +246,7 @@ def _metrics(rows):
 
 
 def main(verbose=True, engine="rules"):
-    if engine in ("llm", "both") and not llm_client.is_configured():
+    if engine in ("llm", "langchain", "both") and not llm_client.is_configured():
         print("✗ 未配置 API Key，LLM 分诊跑不了。")
         print("  PowerShell: $env:CHATBI_API_KEY=\"sk-xxx\"")
         print("  规则基线不受影响：python main.py eval --engine rules")

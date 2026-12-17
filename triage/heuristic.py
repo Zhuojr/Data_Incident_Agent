@@ -52,7 +52,9 @@ def diagnose(manifest, run_results, findings, db_path=None):
         error = (incident["errors"].get(anchor) or "").lower()
         evidence.append("首个失败模型：%s（%s）"
                         % (anchor, incident["errors"].get(anchor)))
-        if "no such column" in error:
+        if ("no such column" in error
+                or "referenced column" in error
+                or "not found in from clause" in error):
             signals.append("no_such_column")
         elif "syntax error" in error:
             signals.append("syntax_error")
@@ -119,8 +121,15 @@ def _first_finding_model(manifest, findings):
 
 
 def _column_from_error(error):
-    """从 'no such column: cost_price' 里抠出列名，用于和变更事件的列对齐。"""
-    match = re.search(r"no such column:\s*([A-Za-z0-9_]+)", error or "")
+    """从报错里抠出列名，用于和变更事件的列对齐。
+    兼容两种文案：
+        SQLite:     no such column: cost_price
+        dbt/DuckDB: Referenced column "cost_price" not found in FROM clause!
+    """
+    error = error or ""
+    match = (re.search(r"no such column:\s*([A-Za-z0-9_]+)", error)
+             or re.search(r'referenced column "([A-Za-z0-9_]+)"', error,
+                          re.IGNORECASE))
     return match.group(1) if match else None
 
 
@@ -128,7 +137,7 @@ def _pick_event(events, allowed, direct_raws, all_raws, column_hint):
     """
     在候选变更事件里挑最像根因的那一条。
 
-    真实夜班里同一天可能有十几条变更，只按"类型匹配"会挑错表。所以打分：
+   只按"类型匹配"会挑错表。所以打分：
         +2 变更落在 anchor 的直接上游表（比隔着两层的更像根因）
         +1 变更落在更远的源表
         +2 变更的列名和报错里的列名一致

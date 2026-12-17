@@ -68,8 +68,20 @@ def cmd_incident(args):
             finding["model"], finding["check"], finding["detail"]))
 
     print("\n=== 4. 分诊 ===")
-    report = heuristic.diagnose(manifest, broken, findings)
+    engine = getattr(args, "engine", "rules")
+    if engine == "llm":
+        from triage import agent
+        report = agent.diagnose(manifest, broken, findings)
+    elif engine == "langchain":
+        from triage import agent_lc
+        report = agent_lc.diagnose(manifest, broken, findings)
+    else:
+        report = heuristic.diagnose(manifest, broken, findings)
     _print_report(report)
+    if report.get("engine") in ("llm", "langchain"):
+        print("步数        : %s 轮决策" % report.get("steps"))
+        print("token       : %s" % (report.get("usage") or {}).get(
+            "total_tokens", 0))
     if args.json:
         print("\n" + json.dumps(report, ensure_ascii=False, indent=1))
     return 0
@@ -108,10 +120,19 @@ def cmd_faults(args):
 
 def cmd_eval(args):
     from eval import run_eval
-    return run_eval.main(verbose=not args.quiet)
+    return run_eval.main(verbose=not args.quiet,
+                         engine=getattr(args, "engine", "rules"))
 
 
 def main():
+    import sys
+    if len(sys.argv) > 1 and sys.argv[1] == "ops":
+        from action.ops_cli import main as ops_main
+        return ops_main(sys.argv[2:])
+    if len(sys.argv) > 1 and sys.argv[1] == "dbt":
+        from dbt_cli import main as dbt_main
+        return dbt_main(sys.argv[2:])
+
     parser = argparse.ArgumentParser(
         description="数据链路故障分诊 Agent（MVP）")
     sub = parser.add_subparsers(dest="command")
@@ -123,12 +144,19 @@ def main():
                           choices=inject.list_faults())
     incident.add_argument("--table", default=None)
     incident.add_argument("--column", default=None)
+    incident.add_argument("--engine", default="rules",
+                          choices=["rules", "llm", "langchain"],
+                          help="rules=规则基线, llm=M2 手写循环, "
+                               "langchain=M2.5 框架版（后两者需要 API Key）")
     incident.add_argument("--json", action="store_true", help="额外打印 JSON")
 
     sub.add_parser("faults", help="列出故障类型")
 
     evaluate = sub.add_parser("eval", help="跑 12 个场景评测")
     evaluate.add_argument("--quiet", action="store_true")
+    evaluate.add_argument("--engine", default="rules",
+                          choices=["rules", "llm", "langchain", "both"],
+                          help="单引擎：rules/llm/langchain；both=rules+llm 消融")
 
     args = parser.parse_args()
     if not args.command:
